@@ -1,0 +1,6 @@
+.vpm { display: flex; gap: 5px; }
+.vpm-column { flex-direction: column; }
+.vpm-row { flex-direction: row; }
+.vpm-tile { position: relative; overflow: hidden; background: #000; }
+.vpm-tile video-stream, .vpm-tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.vpm-tile video::-webkit-media-controls { display: none !important; }

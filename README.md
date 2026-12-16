@@ -5,10 +5,41 @@ This is a module for [MagicMirror²](https://github.com/MagicMirrorOrg/MagicMirr
 ![Screenshot](screenshot.png)
 
 ## Project Status
-This module is working, but some positioning related issues exist.<br>
+This module is working. The external players have some positioning issues.<br>
 See the [known bugs](#known-bugs) section for details.
 
 PIR functions have not been tested by me, as I do not use it.
+
+## Browser player (default)
+With `player: 'browser'` the streams play inside the MagicMirror page, so they work
+on Wayland, X11, kiosk browsers and remote browsers alike, and need no player on the
+MagicMirror host. A [go2rtc](https://github.com/AlexxIT/go2rtc) relay converts each
+stream (RTSP, HTTP, files, anything ffmpeg reads) into one the browser can play.
+
+- The module's backend registers every stream with the relay (`relayInternal`,
+  default `http://camera:1984`) under a name like `vpm_window1_0`. The page only
+  gets these names, never the camera addresses.
+- The page connects to the relay on the host it was loaded from, at `relayPort`
+  (default `1984`). The relay must allow cross-origin requests (`api: origin: "*"`).
+- On MirrorOS the relay starts by itself when this module is installed
+  (`package.json` asks for the `camera-relay` service).
+
+Run your own relay elsewhere, for example with Docker:
+```sh
+docker run -d --name go2rtc -p 1984:1984 alexxit/go2rtc \
+  go2rtc -config '{"rtsp":{"listen":"127.0.0.1:8554"},"webrtc":{"listen":""},"api":{"listen":":1984","origin":"*"}}'
+```
+and set `relayInternal: 'http://<relay-host>:1984'`.
+
+| Option | Description | Default |
+| ------------- | ------------- | ------------- |
+| `player` | `browser`, or an external player: `mpv`, `mplayer`, `vlc`, `gstreamer`. | browser |
+| `relayInternal` | Where the module's backend reaches the relay. | http://camera:1984 |
+| `relayPort` | The relay's port, as the browser reaches it. | 1984 |
+| `relayModes` | go2rtc playback modes, in order of preference. | mse,mjpeg |
+
+The external players open their own window next to MagicMirror and need that player
+installed on the same machine; `mpv` uses Wayland when `WAYLAND_DISPLAY` is set.
 
 ## Installation of mplayer
 ### Verify if mplayer is already installed

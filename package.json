@@ -1,7 +1,7 @@
 {
   "name": "mmm-videoplayermulti",
-  "version": "1.0.0",
-  "description": "A module for MagicMirror² that uses VideoPlayerMulti to display various video files and RTSP streams.",
+  "version": "1.1.0",
+  "description": "A module for MagicMirror² that shows video files and RTSP camera streams, in the page (go2rtc relay) or in an external player.",
   "main": "MMM-VideoPlayerMulti.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -22,5 +22,10 @@
   "bugs": {
     "url": "https://github.com/pitylee/MMM-VideoPlayerMulti/issues"
   },
-  "homepage": "https://github.com/pitylee/MMM-VideoPlayerMulti#readme"
+  "homepage": "https://github.com/pitylee/MMM-VideoPlayerMulti#readme",
+  "mirroros": {
+    "services": [
+      "camera-relay"
+    ]
+  }
 }

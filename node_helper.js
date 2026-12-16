@@ -1,6 +1,5 @@
 const NodeHelper = require('node_helper');
 const { spawn, execSync } = require('child_process');
-const { os } = require('os');
 const Log = require('logger');  // Import the Log module from MagicMirror
 
 module.exports = NodeHelper.create({
@@ -12,6 +11,7 @@ module.exports = NodeHelper.create({
     this.vpmProcesses = { window1: null, window2: null }; // Track vpm processes for each window
     this.streamInterval = 30000;
     this.streamSwitcher = null;
+    this.relayTimer = null;
   },
 
   // Handle socket notifications from the frontend
@@ -26,8 +26,12 @@ module.exports = NodeHelper.create({
         const payloadJson = JSON.stringify(payload);
         this.debug(`${payloadJson}`);
         
-        // Adjust layout and start the stream cycle
-        this.adjustLayout();
+        if ((this.config.player || 'browser') === 'browser') {
+          this.startRelay();
+        } else {
+          // Adjust layout for the external player windows
+          this.adjustLayout();
+        }
         break;
       case 'START_STREAM_CYCLE':
         this.debug('Stream cycle process started.');
@@ -42,8 +46,49 @@ module.exports = NodeHelper.create({
     }
   },
 
+  // Browser mode: hand every stream to the go2rtc relay under a stable name, and tell
+  // the page those names (never the URLs). Repeated every minute, so a relay that
+  // started late or restarted (and lost its streams) gets them back.
+  startRelay: function() {
+    const register = async () => {
+      const names = {};
+      let ok = true;
+      for (const [win, list] of Object.entries(this.config.streams || {})) {
+        names[win] = [];
+        for (const [i, src] of (Array.isArray(list) ? list : [list]).entries()) {
+          // An unset MirrorOS secret arrives empty or as its literal reference: skip it.
+          if (typeof src !== 'string' || src.trim() === '' || src.includes('${secret:')) continue;
+          const name = `vpm_${win}_${i}`;
+          const url = `${this.config.relayInternal || 'http://camera:1984'}/api/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src.trim())}`;
+          try {
+            // 400 "config file disabled" still adds the stream (it only could not be saved).
+            const r = await fetch(url, { method: 'PUT' });
+            if (r.status >= 500) ok = false;
+          } catch (e) {
+            ok = false;
+            this.debug(`relay not reachable: ${e.message}`);
+          }
+          names[win].push(name);
+        }
+      }
+      if (ok && !this.relayReady) {
+        this.relayReady = true;
+        Log.log('[MMM-VideoPlayerMulti] streams registered with the relay');
+      }
+      if (ok) this.sendSocketNotification('STREAMS_READY', names);
+      return ok;
+    };
+    if (this.relayTimer) clearTimeout(this.relayTimer);
+    const loop = async () => {
+      const ok = await register();
+      this.relayTimer = setTimeout(loop, ok ? 60000 : 5000);
+    };
+    loop();
+  },
+
   // Start or refresh the streams
   cycleStreams: function() {
+    if ((this.config.player || 'browser') === 'browser') return;
     if (typeof this.config?.streams !== 'object') {
         this.debug("Error: config probably not initialized, streams is not yet set.");
         return;
@@ -136,19 +181,8 @@ module.exports = NodeHelper.create({
         process.kill(vpmProcess.pid, 0);
         
         this.debug(`Killing vpm process for ${window} PID ${vpmProcess.pid}`);
-        const killer = spawn(`kill`, [`${vpmProcess.pid}`]);
-  
-        killer.stdout.on('data', (data) => {
-          // this.debug(`killer [${window}] stdout: ${data}`);
-        });
-  
-        killer.stderr.on('data', (data) => {
-          // this.debug(`killer [${window}] stderr: ${data}`);
-        });
-  
-        killer.on('close', (code) => {
-          this.debug(`killer process for ${window} exited with code ${code}`);
-        });
+        process.kill(vpmProcess.pid, 'SIGTERM');
+        this.vpmProcesses[window] = null;
       } catch (err) {
         this.debug(`Process ${vpmProcess.pid} for ${window} is not running.`);
       }
@@ -162,7 +196,7 @@ module.exports = NodeHelper.create({
     }
 
     const monitorAspect = this.config.monitorAspect || 0;
-    const rotate = this.config.rotate || -1; 
+    const rotate = this.config.rotate ?? -1;
     const size = this.config.windowSize;
     const position = this.config[`${window}Position`] || this.config.windowPosition;
 
@@ -222,12 +256,13 @@ module.exports = NodeHelper.create({
         vpmProcess = this.spawn(this.config.playerToSpawn, args, {env: env});
 
       } else if (this.config.player === 'mpv') {
-        // Experimental, not working with wayland
-        const env = { ...process.env, DISPLAY: ':0' };
+        // Wayland when the session has one (WAYLAND_DISPLAY set), X11 otherwise
+        const wayland = !!process.env.WAYLAND_DISPLAY;
+        const env = wayland ? { ...process.env } : { ...process.env, DISPLAY: process.env.DISPLAY || ':0' };
         const args = [
           '--no-config',               // Ignore config files for a clean start
           '--gpu-api=opengl',
-          '--gpu-context=x11egl',
+          wayland ? '--gpu-context=wayland' : '--gpu-context=x11egl',
           '--vo=gpu',                  // Use GPU for video output (Wayland compatible)
           // '--gpu-context=wayland',     // Make use of video context wayland
           '--profile=low-latency',     // Optimize for low-latency (useful for streaming)
@@ -238,9 +273,6 @@ module.exports = NodeHelper.create({
           // `--wid=${window}`,                   // Optionally, specify an existing window ID (use 0 for headless)
           // '--input-ipc-server=/tmp/mpvsocket', // IPC for controlling MPV via socket (optional)
                 
-          // mpv --no-config --no-border --geometry=100:100 --autofit=640x360 --vo=gpu --gpu-context=wayland rtsp://user:password@camera-ip/ch1/sub/av_stream
-
-
           // Window positioning and sizing
           `--geometry=${position.x}:${position.y}`,  // Set the window position (x, y)
           `--autofit-larger=${size.width}x${size.height}`, // Set the window size (width x height)
@@ -312,8 +344,21 @@ module.exports = NodeHelper.create({
         // this.debug(`[${window}] stderr: ${data}`);
       });
 
+      // A missing player binary must not take MagicMirror down (unhandled 'error').
+      vpmProcess.on('error', (e) => {
+        Log.error(`[MMM-VideoPlayerMulti] ${this.config.playerToSpawn}: ${e.message}`);
+      });
+
       vpmProcess.on('close', (code) => {
         this.debug(`Process for ${window} exited with code ${code}`);
+        if (this.vpmProcesses[window] === vpmProcess) {
+          this.vpmProcesses[window] = null;
+          if (this.streamSwitcher != null) {
+            setTimeout(() => {
+              if (this.streamSwitcher != null && this.vpmProcesses[window] == null) this.launchVideoPlayerMulti(stream, window);
+            }, 5000);
+          }
+        }
       });
     } catch (e) {
       Log.error(`[MMM-VideoPlayerMulti] Error: ${JSON.stringify(e)}`);
@@ -376,7 +421,7 @@ module.exports = NodeHelper.create({
   },
 
   debug: function (message) {
-    if (this.config?.debug !== false) {
+    if (this.config?.debug === true) {
       Log.debug(`[MMM-VideoPlayerMulti] ${message}`);
     }
   },
