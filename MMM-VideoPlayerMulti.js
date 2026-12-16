@@ -2,10 +2,11 @@
  *
  * Two ways to show camera / video streams:
  *
- *  - player "browser" (default): the stream plays inside the mirror page. A go2rtc
- *    relay turns RTSP (or anything ffmpeg reads) into a stream the browser plays
- *    (MSE, MJPEG fallback). The backend registers the streams with the relay, so the
- *    page only sees stream names. Works on Wayland, X11, kiosks and remote browsers.
+ *  - player "browser" (default): the stream plays inside the mirror page. The module
+ *    runs its own go2rtc relay (relay.js) that turns an H.264 RTSP camera into a
+ *    stream the browser plays (MSE), through MagicMirror's own port. The page only
+ *    sees stream names, never the camera URLs. Works on Wayland, X11, kiosks and
+ *    remote browsers, also when MagicMirror runs in a container.
  *  - player "mpv" | "mplayer" | "vlc" | "gstreamer": the backend starts an external
  *    player window on the host display (legacy; needs the player and a display next
  *    to the MagicMirror process).
@@ -22,11 +23,11 @@ Module.register('MMM-VideoPlayerMulti', {
     windowSize: { width: 640, height: 360 },
     windowPosition: { x: 5, y: 225 },  // external players only
     streamInterval: 30000,     // cycle period when a window has more than one stream
-    // go2rtc relay. relayInternal: how the backend reaches it; relayPort: how the
-    // browser reaches it (on the host the page was loaded from).
-    relayInternal: 'http://camera:1984',
-    relayPort: 1984,
-    relayModes: 'mse,mjpeg',
+    // Built-in go2rtc relay: its local port (127.0.0.1 only; the next port is its
+    // internal RTSP server), an optional own binary, and the browser play modes.
+    relayPort: 11984,
+    relayBinary: '',
+    relayModes: 'mse',
     streams: {
       window1: [],
       window2: []
@@ -52,7 +53,12 @@ Module.register('MMM-VideoPlayerMulti', {
 
   socketNotificationReceived: function (notification, payload) {
     if (notification === 'STREAMS_READY' && this.isBrowser()) {
-      this.names = payload;
+      // Sent again every minute: rebuild the players only when something changed,
+      // or the video would restart each time.
+      const same = this.token === payload.token && JSON.stringify(this.names) === JSON.stringify(payload.names);
+      this.names = payload.names;
+      this.token = payload.token;
+      if (same) return;
       this.loadPlayer();
       this.startCycle();
       this.updateDom();
@@ -84,9 +90,9 @@ Module.register('MMM-VideoPlayerMulti', {
     }
   },
 
+  // The relay is reached through the MagicMirror server itself (same origin).
   relayBase: function () {
-    const host = window.location.hostname || '127.0.0.1';
-    return `${window.location.protocol === 'https:' ? 'https' : 'http'}://${host}:${this.config.relayPort}`;
+    return `${window.location.origin}/MMM-VideoPlayerMulti/relay`;
   },
 
   // The relay serves its player as a custom element; build players only once it is
@@ -136,7 +142,7 @@ Module.register('MMM-VideoPlayerMulti', {
       player.media = 'video';
       player.background = true; // keep playing when the kiosk tab is not focused
       player.visibilityCheck = false;
-      player.src = `${ws}/api/ws?src=${encodeURIComponent(list[this.index[w] % list.length])}`;
+      player.src = `${ws}/api/ws?src=${encodeURIComponent(list[this.index[w] % list.length])}&t=${this.token}`;
       tile.appendChild(player);
       wrapper.appendChild(tile);
     }

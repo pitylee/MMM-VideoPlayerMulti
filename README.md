@@ -1,5 +1,5 @@
 # MMM-VideoPlayerMulti
-This is a module for [MagicMirror²](https://github.com/MagicMirrorOrg/MagicMirror) that uses VideoPlayerMulti to display various video files and RTSP streams.
+This is a module for [MagicMirror²](https://github.com/MagicMirrorOrg/MagicMirror) that shows RTSP camera streams inside the mirror page, or video files and streams in an external player.
 
 ## Screenshot
 ![Screenshot](screenshot.png)
@@ -13,30 +13,27 @@ PIR functions have not been tested by me, as I do not use it.
 ## Browser player (default)
 With `player: 'browser'` the streams play inside the MagicMirror page, so they work
 on Wayland, X11, kiosk browsers and remote browsers alike, and need no player on the
-MagicMirror host. A [go2rtc](https://github.com/AlexxIT/go2rtc) relay converts each
-stream (RTSP, HTTP, files, anything ffmpeg reads) into one the browser can play.
+MagicMirror host. Nothing else to install: the module brings its own relay.
 
-- The module's backend registers every stream with the relay (`relayInternal`,
-  default `http://camera:1984`) under a name like `vpm_window1_0`. The page only
-  gets these names, never the camera addresses.
-- The page connects to the relay on the host it was loaded from, at `relayPort`
-  (default `1984`). The relay must allow cross-origin requests (`api: origin: "*"`).
-- On MirrorOS the relay starts by itself when this module is installed
-  (`package.json` asks for the `camera-relay` service).
-
-Run your own relay elsewhere, for example with Docker:
-```sh
-docker run -d --name go2rtc -p 1984:1984 alexxit/go2rtc \
-  go2rtc -config '{"rtsp":{"listen":"127.0.0.1:8554"},"webrtc":{"listen":""},"api":{"listen":":1984","origin":"*"}}'
-```
-and set `relayInternal: 'http://<relay-host>:1984'`.
+- On first start the module fetches [go2rtc](https://github.com/AlexxIT/go2rtc)
+  (MIT, about 18 MB, pinned version) for your machine and runs it on `127.0.0.1`.
+  `npm install` in the module folder fetches it ahead of time into `bin/`; when that
+  folder is read-only (for example MagicMirror in Docker), it goes to `~/.cache`.
+- The backend registers every stream with the relay under a name like
+  `vpm_window1_0`. The page only gets these names, never the camera addresses.
+- The page plays them through MagicMirror's own port
+  (`/MMM-VideoPlayerMulti/relay/...`), so no extra port has to be opened. Only the
+  player files and the registered streams are passed through, behind a per-start
+  token; the relay's own API stays on localhost.
+- **Cameras must send H.264** (most do by default). The relay passes H.264 on without
+  re-encoding; H.265 or MJPEG would need ffmpeg next to MagicMirror.
 
 | Option | Description | Default |
 | ------------- | ------------- | ------------- |
 | `player` | `browser`, or an external player: `mpv`, `mplayer`, `vlc`, `gstreamer`. | browser |
-| `relayInternal` | Where the module's backend reaches the relay. | http://camera:1984 |
-| `relayPort` | The relay's port, as the browser reaches it. | 1984 |
-| `relayModes` | go2rtc playback modes, in order of preference. | mse,mjpeg |
+| `relayPort` | The relay's local port (`127.0.0.1` only; the next port is its internal RTSP server). | 11984 |
+| `relayBinary` | Path to your own go2rtc binary, instead of the fetched one. | (empty) |
+| `relayModes` | go2rtc playback modes, in order of preference. | mse |
 
 The external players open their own window next to MagicMirror and need that player
 installed on the same machine; `mpv` uses Wayland when `WAYLAND_DISPLAY` is set.

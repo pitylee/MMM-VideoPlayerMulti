@@ -1,6 +1,7 @@
 const NodeHelper = require('node_helper');
 const { spawn, execSync } = require('child_process');
 const Log = require('logger');  // Import the Log module from MagicMirror
+const { Relay } = require('./relay');
 
 module.exports = NodeHelper.create({
   start: function() {
@@ -12,6 +13,14 @@ module.exports = NodeHelper.create({
     this.streamInterval = 30000;
     this.streamSwitcher = null;
     this.relayTimer = null;
+    this.relay = new Relay(
+      (m) => this.debug(m),
+      (m) => Log.error(`[MMM-VideoPlayerMulti] ${m}`)
+    );
+  },
+
+  stop: function() {
+    this.relay.stop();
   },
 
   // Handle socket notifications from the frontend
@@ -46,11 +55,19 @@ module.exports = NodeHelper.create({
     }
   },
 
-  // Browser mode: hand every stream to the go2rtc relay under a stable name, and tell
-  // the page those names (never the URLs). Repeated every minute, so a relay that
-  // started late or restarted (and lost its streams) gets them back.
+  // Browser mode: start the built-in go2rtc relay (once), hand every stream to it
+  // under a stable name, and tell the page those names (never the URLs). Repeated
+  // every minute, so a relay that restarted (and lost its streams) gets them back.
   startRelay: function() {
+    this.relay.attach(this.expressApp, this.io && this.io.httpServer);
     const register = async () => {
+      let base;
+      try {
+        base = await this.relay.start(this.config);
+      } catch (e) {
+        Log.error(`[MMM-VideoPlayerMulti] relay: ${e.message}`);
+        return false;
+      }
       const names = {};
       let ok = true;
       for (const [win, list] of Object.entries(this.config.streams || {})) {
@@ -58,24 +75,24 @@ module.exports = NodeHelper.create({
         for (const [i, src] of (Array.isArray(list) ? list : [list]).entries()) {
           // An unset MirrorOS secret arrives empty or as its literal reference: skip it.
           if (typeof src !== 'string' || src.trim() === '' || src.includes('${secret:')) continue;
-          const name = `vpm_${win}_${i}`;
-          const url = `${this.config.relayInternal || 'http://camera:1984'}/api/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src.trim())}`;
+          const name = `vpm_${win.toLowerCase().replace(/[^a-z0-9]/g, '')}_${i}`;
+          const url = `${base}/api/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src.trim())}`;
           try {
             // 400 "config file disabled" still adds the stream (it only could not be saved).
             const r = await fetch(url, { method: 'PUT' });
             if (r.status >= 500) ok = false;
           } catch (e) {
             ok = false;
-            this.debug(`relay not reachable: ${e.message}`);
+            this.debug(`relay not reachable yet: ${e.message}`);
           }
           names[win].push(name);
         }
       }
       if (ok && !this.relayReady) {
         this.relayReady = true;
-        Log.log('[MMM-VideoPlayerMulti] streams registered with the relay');
+        Log.log('[MMM-VideoPlayerMulti] relay running, streams registered');
       }
-      if (ok) this.sendSocketNotification('STREAMS_READY', names);
+      if (ok) this.sendSocketNotification('STREAMS_READY', { names, token: this.relay.token });
       return ok;
     };
     if (this.relayTimer) clearTimeout(this.relayTimer);
