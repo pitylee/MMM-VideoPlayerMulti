@@ -1,7 +1,9 @@
 const NodeHelper = require('node_helper');
 const { spawn, execSync } = require('child_process');
 const Log = require('logger');  // Import the Log module from MagicMirror
+const fs = require('fs');
 const { Relay } = require('./relay');
+const { classify } = require('./sources');
 
 module.exports = NodeHelper.create({
   start: function() {
@@ -55,33 +57,63 @@ module.exports = NodeHelper.create({
     }
   },
 
-  // Browser mode: start the built-in go2rtc relay (once), hand every stream to it
-  // under a stable name, and tell the page those names (never the URLs). Repeated
-  // every minute, so a relay that restarted (and lost its streams) gets them back.
+  // Browser mode: every stream gets a stable name and the page gets only those names,
+  // never the URLs. Cameras go to the built-in go2rtc relay (started only when there is
+  // one); a video file on the web plays in the page directly; a video file on this
+  // machine is served by the module at /MMM-VideoPlayerMulti/file/<name>, behind the
+  // same token as the relay. Repeated every minute, so a relay that restarted (and lost
+  // its streams) gets them back.
   startRelay: function() {
     this.relay.attach(this.expressApp, this.io && this.io.httpServer);
+    this.attachFiles();
     const register = async () => {
-      let base;
-      try {
-        base = await this.relay.start(this.config);
-      } catch (e) {
-        Log.error(`[MMM-VideoPlayerMulti] relay: ${e.message}`);
-        return false;
+      const plan = {};
+      let cameras = false;
+      for (const [win, list] of Object.entries(this.config.streams || {})) {
+        plan[win] = [];
+        const seen = new Set();
+        for (const [i, raw] of (Array.isArray(list) ? list : [list]).entries()) {
+          const s = classify(raw, __dirname);
+          if (s.type === 'skip') {
+            if (s.why !== 'empty') this.warnOnce(`streams.${win}[${i}]: ${s.why}`);
+            continue;
+          }
+          // The same source twice in one window would only switch to itself (and go dark
+          // until its next keyframe): it plays once.
+          const key = s.src || s.path;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const name = `vpm_${win.toLowerCase().replace(/[^a-z0-9]/g, '')}_${i}`;
+          if (s.type === 'relay') cameras = true;
+          plan[win].push({ ...s, name });
+        }
+      }
+      let base = null;
+      if (cameras) {
+        try {
+          base = await this.relay.start(this.config);
+        } catch (e) {
+          Log.error(`[MMM-VideoPlayerMulti] relay: ${e.message}`);
+          return false;
+        }
       }
       const names = {};
+      const files = new Map();
       let ok = true;
-      for (const [win, list] of Object.entries(this.config.streams || {})) {
+      for (const [win, list] of Object.entries(plan)) {
         names[win] = [];
-        const seen = new Set();
-        for (const [i, src] of (Array.isArray(list) ? list : [list]).entries()) {
-          // An unset MirrorOS secret arrives empty or as its literal reference: skip it.
-          if (typeof src !== 'string' || src.trim() === '' || src.includes('${secret:')) continue;
-          // The same camera twice in one window would only switch to itself (and go dark
-          // until its next keyframe): it plays once.
-          if (seen.has(src.trim())) continue;
-          seen.add(src.trim());
-          const name = `vpm_${win.toLowerCase().replace(/[^a-z0-9]/g, '')}_${i}`;
-          const url = `${base}/api/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src.trim())}`;
+        for (const s of list) {
+          if (s.type === 'url') {
+            names[win].push({ type: 'video', url: s.src });
+            continue;
+          }
+          if (s.type === 'file') {
+            if (!fs.existsSync(s.path)) this.warnOnce(`${s.path} does not exist (inside a container, the folder must be mounted)`);
+            files.set(s.name, s.path);
+            names[win].push({ type: 'video', url: `/MMM-VideoPlayerMulti/file/${s.name}?t=${this.relay.token}` });
+            continue;
+          }
+          const url = `${base}/api/streams?name=${encodeURIComponent(s.name)}&src=${encodeURIComponent(s.src)}`;
           try {
             // 400 "config file disabled" still adds the stream (it only could not be saved).
             const r = await fetch(url, { method: 'PUT' });
@@ -90,12 +122,13 @@ module.exports = NodeHelper.create({
             ok = false;
             this.debug(`relay not reachable yet: ${e.message}`);
           }
-          names[win].push(name);
+          names[win].push({ type: 'relay', name: s.name });
         }
       }
+      this.files = files;
       if (ok && !this.relayReady) {
         this.relayReady = true;
-        Log.log('[MMM-VideoPlayerMulti] relay running, streams registered');
+        Log.log(`[MMM-VideoPlayerMulti] ${cameras ? 'relay running, ' : ''}streams registered`);
       }
       if (ok) this.sendSocketNotification('STREAMS_READY', { names, token: this.relay.token });
       return ok;
@@ -106,6 +139,26 @@ module.exports = NodeHelper.create({
       this.relayTimer = setTimeout(loop, ok ? 60000 : 5000);
     };
     loop();
+  },
+
+  // Local video files of the config, with Range support (seeking, looping).
+  attachFiles: function() {
+    if (this.filesAttached || !this.expressApp) return;
+    this.filesAttached = true;
+    this.expressApp.get('/MMM-VideoPlayerMulti/file/:name', (req, res) => {
+      const file = this.files && this.files.get(req.params.name);
+      if (!file || req.query.t !== this.relay.token) { res.status(404).end(); return; }
+      res.sendFile(file, { dotfiles: 'allow', headers: { 'Cache-Control': 'no-cache' } }, (err) => {
+        if (err && !res.headersSent) res.status(err.status || 404).end();
+      });
+    });
+  },
+
+  warnOnce: function(msg) {
+    this.warned = this.warned || new Set();
+    if (this.warned.has(msg)) return;
+    this.warned.add(msg);
+    Log.warn(`[MMM-VideoPlayerMulti] ${msg}`);
   },
 
   // Start or refresh the streams

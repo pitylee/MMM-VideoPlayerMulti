@@ -83,6 +83,8 @@ Edit the file `~/MagicMirror/config/config.js` to add or modify the module.
 	  windowSize: { width: 640, height: 360 },
 	  windowPosition: { x: 5, y: 225 },
 	  streamInterval: 30000,
+	  transition: 'slide',
+	  transitionDuration: 800,
 	  streams: {
 		window1: [
 		  'something.mp4',
@@ -107,7 +109,9 @@ Edit the file `~/MagicMirror/config/config.js` to add or modify the module.
 | `windowSize`  | Window size for both windows. | { width: 640, height: 360 } |
 | `windowPosition`  | Position of the first window (window1).<br>[window2 is either 5px below or to the right of this window, depending on layout] | { x: 5, y: 225 } |
 | `streamInterval`  | Cycles the streams defined in window1 and/or window2 after the provided interval (in milliseconds).<br>Where applicable, the streams will start from the beginning again (for example for mp4 videos). <br>In the browser player a switch keeps the last picture of the current camera on screen until the next one plays (a camera starts at its next keyframe), so the tile never goes black; a camera with no picture within 12 s is skipped. The same stream listed twice in one window plays once. | 30000 |
-| `streams`  | window1 and / or window2 streams [ mp4 , rtsp ]  |  |
+| `transition`  | Browser player: how the next source comes in when a window switches. `none`, `fade`, `slide` (same as `slide-left`), `slide-right`, `slide-up`, `slide-down`, `zoom`, or `random` (a different one each time). Only the still picture of the previous source moves, so it needs no second decoder (fine on a Pi). | `fade` |
+| `transitionDuration`  | Browser player: how long the transition takes, in milliseconds. | 800 |
+| `streams`  | window1 and / or window2 sources. Each entry is one of:<br>- a camera: `rtsp://user:pass@host/path` (also `rtsps://`, `rtmp://`, an MJPEG `http://` camera, or any [go2rtc source](https://github.com/AlexxIT/go2rtc#module-streams)), played through the built-in relay;<br>- a video file on the web: `https://example.com/clip.mp4` (`.mp4`, `.m4v`, `.webm`, `.mov`, `.mkv`, `.ogv`), played by the page itself;<br>- a video file on this machine: `/home/pi/videos/clip.mp4`, `~/clip.mp4`, or a path relative to the MagicMirror folder or the module folder. The module serves only the files listed here, only video files, behind a token. When MagicMirror runs in a container, the path is the one inside the container (mount the folder).<br>A video file loops while it is on screen. The relay is started only when at least one camera is listed. |  |
 
 ### Streams for testing
 These public streams can be used for testing:
