@@ -1,6 +1,8 @@
-.vpm { display: flex; gap: 5px; }
+/* the tiles sit in the middle of their region on any screen size; a tile wider than the
+   screen shrinks to fit and keeps its windowSize aspect ratio */
+.vpm { display: flex; gap: 5px; width: 100%; max-width: 100%; margin: 0 auto; justify-content: center; align-items: center; }
 .vpm-column { flex-direction: column; }
-.vpm-row { flex-direction: row; }
-.vpm-tile { position: relative; overflow: hidden; background: #000; }
+.vpm-row { flex-direction: row; flex-wrap: wrap; }
+.vpm-tile { position: relative; overflow: hidden; background: #000; flex: 0 1 auto; max-width: 100%; }
 .vpm-tile video-stream, .vpm-tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .vpm-tile video::-webkit-media-controls { display: none !important; }

@@ -136,7 +136,7 @@ Module.register('MMM-VideoPlayerMulti', {
       const tile = document.createElement('div');
       tile.className = `vpm-tile vpm-${w}`;
       tile.style.width = `${this.config.windowSize.width}px`;
-      tile.style.height = `${this.config.windowSize.height}px`;
+      tile.style.aspectRatio = `${this.config.windowSize.width} / ${this.config.windowSize.height}`;
       const player = document.createElement('video-stream');
       player.mode = this.config.relayModes;
       player.media = 'video';
