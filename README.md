@@ -106,7 +106,7 @@ Edit the file `~/MagicMirror/config/config.js` to add or modify the module.
 | `rotate`  | Rotate window.<br>-1: Do not rotate (default).<br>0: Rotate by 90 degrees clockwise and flip.<br>1: Rotate by 90 degrees clockwise.<br>2: Rotate by 90 degrees counterclockwise.<br>3: Rotate by 90 degrees counterclockwise and flip. | -1 |
 | `windowSize`  | Window size for both windows. | { width: 640, height: 360 } |
 | `windowPosition`  | Position of the first window (window1).<br>[window2 is either 5px below or to the right of this window, depending on layout] | { x: 5, y: 225 } |
-| `streamInterval`  | Cycles the streams defined in window1 and/or window2 after the provided interval (in milliseconds).<br>Where applicable, the streams will start from the beginning again (for example for mp4 videos). | 30000 |
+| `streamInterval`  | Cycles the streams defined in window1 and/or window2 after the provided interval (in milliseconds).<br>Where applicable, the streams will start from the beginning again (for example for mp4 videos). <br>In the browser player a switch keeps the last picture of the current camera on screen until the next one plays (a camera starts at its next keyframe), so the tile never goes black; a camera with no picture within 12 s is skipped. The same stream listed twice in one window plays once. | 30000 |
 | `streams`  | window1 and / or window2 streams [ mp4 , rtsp ]  |  |
 
 ### Streams for testing

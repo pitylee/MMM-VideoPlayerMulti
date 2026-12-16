@@ -72,9 +72,14 @@ module.exports = NodeHelper.create({
       let ok = true;
       for (const [win, list] of Object.entries(this.config.streams || {})) {
         names[win] = [];
+        const seen = new Set();
         for (const [i, src] of (Array.isArray(list) ? list : [list]).entries()) {
           // An unset MirrorOS secret arrives empty or as its literal reference: skip it.
           if (typeof src !== 'string' || src.trim() === '' || src.includes('${secret:')) continue;
+          // The same camera twice in one window would only switch to itself (and go dark
+          // until its next keyframe): it plays once.
+          if (seen.has(src.trim())) continue;
+          seen.add(src.trim());
           const name = `vpm_${win.toLowerCase().replace(/[^a-z0-9]/g, '')}_${i}`;
           const url = `${base}/api/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src.trim())}`;
           try {

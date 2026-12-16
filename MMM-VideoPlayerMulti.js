@@ -39,6 +39,8 @@ Module.register('MMM-VideoPlayerMulti', {
     this.index = { window1: 0, window2: 0 };
     this.active = true;
     this.cycler = null;
+    this.tiles = {};              // { window1: tile element } of the shown DOM
+    this.waits = {};              // { window1: timer } of a camera that has not shown a picture yet
     if (this.config.title) this.data.header = this.config.title;
     this.sendSocketNotification('SET_CONFIG', this.config);
   },
@@ -117,19 +119,81 @@ Module.register('MMM-VideoPlayerMulti', {
     if (!many) return;
     this.cycler = setInterval(() => {
       if (!this.active) return;
+      let rebuild = false;
       for (const w of Object.keys(this.names)) {
-        if (this.names[w].length > 1) this.index[w] = (this.index[w] + 1) % this.names[w].length;
+        if (this.names[w].length < 2) continue;
+        this.index[w] = (this.index[w] + 1) % this.names[w].length;
+        if (!this.swapPlayer(w)) rebuild = true;
       }
-      this.updateDom();
+      if (rebuild) this.updateDom();
     }, this.config.streamInterval);
+  },
+  makePlayer: function (w) {
+    const list = this.names[w];
+    const ws = this.relayBase().replace(/^http/, 'ws');
+    const player = document.createElement('video-stream');
+    player.mode = this.config.relayModes;
+    player.media = 'video';
+    player.background = true; // keep playing when the kiosk tab is not focused
+    player.visibilityCheck = false;
+    player.src = `${ws}/api/ws?src=${encodeURIComponent(list[this.index[w] % list.length])}&t=${this.token}`;
+    return player;
+  },
+  // A player taken off the page must be closed by hand: with `background` set, go2rtc's
+  // player keeps its connection (and the camera stream) open after it is removed.
+  stopPlayer: function (player) {
+    try { if (typeof player.ondisconnect === 'function') player.ondisconnect(); } catch (e) { /* already closed */ }
+    player.remove();
+  },
+  // Next camera in a shown tile. A Pi decodes one camera at a time, so the two cannot
+  // play side by side: the last picture of the current camera is kept as a still, the
+  // current player is closed, and the still stays until the new camera plays (it only
+  // starts at its next keyframe, which can be seconds away). A camera that shows no
+  // picture within 12 s is skipped for the next one in the list.
+  swapPlayer: function (w) {
+    const tile = this.tiles[w];
+    if (!tile || !tile.isConnected) return false;
+    clearTimeout(this.waits[w]);
+    let still = tile.querySelector('canvas.vpm-still');
+    const video = tile.querySelector('video-stream video');
+    if (video && video.readyState >= 2 && video.videoWidth) {
+      if (!still) {
+        still = document.createElement('canvas');
+        still.className = 'vpm-still';
+      }
+      still.width = video.videoWidth;
+      still.height = video.videoHeight;
+      try { still.getContext('2d').drawImage(video, 0, 0); } catch (e) { still.remove(); still = null; }
+    }
+    for (const old of tile.querySelectorAll('video-stream')) this.stopPlayer(old);
+    if (still && !still.isConnected) tile.appendChild(still);
+    const next = this.makePlayer(w);
+    const show = () => {
+      clearTimeout(this.waits[w]);
+      next.removeEventListener('playing', show, true);
+      for (const s of tile.querySelectorAll('canvas.vpm-still')) s.remove();
+    };
+    next.addEventListener('playing', show, true); // the inner <video>'s event, caught on the way down
+    this.waits[w] = setTimeout(() => {
+      next.removeEventListener('playing', show, true);
+      if (!next.isConnected || this.names[w].length < 2) return;
+      this.index[w] = (this.index[w] + 1) % this.names[w].length;
+      this.swapPlayer(w);
+    }, 12000);
+    tile.insertBefore(next, tile.firstChild);
+    return true;
   },
 
   getDom: function () {
+    // The DOM is rebuilt (screen off/on, page change, new streams): close the old players.
+    for (const t of Object.values(this.tiles || {})) for (const p of t.querySelectorAll('video-stream')) this.stopPlayer(p);
+    for (const t of Object.values(this.waits || {})) clearTimeout(t);
+    this.tiles = {};
+    this.waits = {};
     const wrapper = document.createElement('div');
     if (!this.isBrowser()) return wrapper;
     wrapper.className = `vpm vpm-${this.config.layout === 'row' ? 'row' : 'column'}`;
     if (!this.active || !this.names || !this.playerReady) return wrapper;
-    const ws = this.relayBase().replace(/^http/, 'ws');
     for (const w of Object.keys(this.names)) {
       const list = this.names[w];
       if (!list.length) continue;
@@ -137,13 +201,8 @@ Module.register('MMM-VideoPlayerMulti', {
       tile.className = `vpm-tile vpm-${w}`;
       tile.style.width = `${this.config.windowSize.width}px`;
       tile.style.aspectRatio = `${this.config.windowSize.width} / ${this.config.windowSize.height}`;
-      const player = document.createElement('video-stream');
-      player.mode = this.config.relayModes;
-      player.media = 'video';
-      player.background = true; // keep playing when the kiosk tab is not focused
-      player.visibilityCheck = false;
-      player.src = `${ws}/api/ws?src=${encodeURIComponent(list[this.index[w] % list.length])}&t=${this.token}`;
-      tile.appendChild(player);
+      tile.appendChild(this.makePlayer(w));
+      this.tiles[w] = tile;
       wrapper.appendChild(tile);
     }
     return wrapper;
